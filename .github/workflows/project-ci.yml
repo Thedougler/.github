@@ -1,4 +1,4 @@
-# The one CI job of every project, public or private. This file is its source: shared.yml tests it and publishes it to
+# The one CI job of every project, public or private. Its source is repo-template: shared.yml tests it and publishes it to
 # the public Thedougler/.github, where every project's ci.yml calls it live, so a merge here updates them all:
 #
 #   jobs:
