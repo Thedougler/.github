@@ -11,3 +11,10 @@ repository has it, which homelab-ops' OpenTofu `github` root ensures on every re
 follows Nick's PR body convention (the `pr` skill) and ends with `Closes #<n>`.
 
 `Thedougler/.github` and `hobvtt/.github` carry the same files, since defaults apply per account: change both together.
+
+## Shared CI job
+
+`.github/workflows/project-ci.yml` is the CI job that every project of this account and `hobvtt` calls at `@main`. It is
+published here from the private `Thedougler/repo-template`, which tests it first: change it there, because the next
+publish overwrites an edit made here. It lives in this repository because GitHub lets a public repository, or another
+owner's, call only a public repository's workflows.

@@ -1,0 +1,135 @@
+# The one CI job of every project, public or private. This file is its source: shared.yml tests it and publishes it to
+# the public Thedougler/.github, where every project's ci.yml calls it live, so a merge here updates them all:
+#
+#   jobs:
+#     ci:
+#       permissions: {contents: read, actions: read}
+#       uses: Thedougler/.github/.github/workflows/project-ci.yml@main
+#
+# It runs the project's mise tasks named `ci:*`, and only the ones whose `sources` the change touches (mise run
+# --affected, https://mise.jdx.dev/cli/run.html). A task without `sources` always runs. The change is measured from:
+#   pull request   its base: the merge commit's first parent.
+#   push           the branch's last green push run, so what a failed or cancelled run left unchecked is checked now.
+#                  A merge whose exact tree its pull request's green run already checked runs nothing.
+#   anything else  nothing: every task runs.
+# Every task also runs when the caller's workflow file or mise.toml changed, and when the base is unknown.
+# The job always ends green or red, never skipped: the merge gate needs one successful run on a pull request's head.
+name: project-ci
+
+on:
+  workflow_call:
+    inputs:
+      tasks:
+        description: The mise task to run, a name or a glob. A second call with another name runs beside the first.
+        type: string
+        default: "ci:*"
+      runs-on:
+        description: The runner's labels, as JSON.
+        type: string
+        default: '["self-hosted","linux","x64"]'
+      timeout-minutes:
+        description: The job's limit.
+        type: number
+        default: 20
+      report:
+        description: Paths to upload when the job fails, one per line (kept 2 days).
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  checks:
+    # A fork's pull request to a public repository runs on GitHub's own runner, never on the homelab's.
+    runs-on: >-
+      ${{ fromJSON((github.event_name != 'pull_request' || github.event.repository.private
+      || github.event.pull_request.head.repo.full_name == github.repository)
+      && inputs.runs-on || '["ubuntu-24.04"]') }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        shell: bash # the Windows runner too
+    permissions:
+      contents: read
+      actions: read # the last green run
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_YES: "1"
+      GH_TOKEN: ${{ github.token }}
+      TASKS: ${{ inputs.tasks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request needs its merge commit's parents; a push, the history back to the last green run.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      # The homelab's runner image carries mise; GitHub's does not.
+      - id: mise
+        run: echo "have=$(command -v mise >/dev/null && echo true || echo false)" >>"$GITHUB_OUTPUT"
+      - if: steps.mise.outputs.have == 'false'
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.15
+          install: false
+          cache: false
+      - name: Plan
+        id: plan
+        env:
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          file=${WORKFLOW_REF%%@*} file=${file##*/}
+          runs() { gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs" -f status=success -f per_page=1 "$@"; }
+          finish() { # run|skip, base, what the summary says
+            printf 'run=%s\nbase=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT"
+            printf '%s\n' "$3" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          everything() { finish true "" "Every \`$TASKS\` task runs: $1."; }
+
+          case $GITHUB_EVENT_NAME in
+            pull_request) base=$(git rev-parse HEAD^1) ;;
+            push)
+              base=$(runs -f event=push -f branch="$GITHUB_REF_NAME" --jq '.workflow_runs[0].head_sha // empty') || base=
+              [ -n "$base" ] || everything "no green push run to compare with"
+              git merge-base --is-ancestor "$base" HEAD 2>/dev/null || everything "the last green run's commit is not in this history"
+              if [ "$base" = "$(git rev-parse HEAD^1)" ] && [[ $(git log -1 --format=%s) =~ \(#([0-9]+)\)$ ]]; then
+                pr=${BASH_REMATCH[1]}
+                if git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q origin "refs/pull/$pr/head" &&
+                  [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+                  green=$(runs -f event=pull_request -f head_sha="$(git rev-parse FETCH_HEAD)" --jq .total_count) || green=0
+                  [ "$green" -eq 0 ] || finish false "$base" "Nothing to run: the green run of pull request #$pr checked this exact tree."
+                fi
+              fi
+              ;;
+            *) everything "a $GITHUB_EVENT_NAME run" ;;
+          esac
+
+          git diff --quiet "$base" HEAD -- ".github/workflows/$file" || everything "$file changed"
+          plan=$(mise run --affected --affected-committed --affected-base "$base" --affected-head HEAD --affected-json "$TASKS")
+          if [ "$(jq '.tasks | length' <<<"$plan")" -eq 0 ]; then
+            finish false "$base" "Nothing to run: no \`$TASKS\` task reads a file changed since ${base:0:12}."
+          fi
+          finish true "$base" "$(jq -r --arg base "${base:0:12}" '"Changed since \($base):\n",
+            (.tasks[] | "- `\(.name)`: " + (.reasons[0] | if .path then "\(.path) changed" else "always runs (no sources)" end))' <<<"$plan")"
+      - name: Run
+        if: steps.plan.outputs.run == 'true'
+        env:
+          CI_BASE: ${{ steps.plan.outputs.base }}
+          GITHUB_TOKEN: ${{ github.token }} # mise's tool downloads: the shared address has 60 requests an hour without one
+        run: |
+          if [ -n "$CI_BASE" ]; then
+            mise run --continue-on-error --affected --affected-committed --affected-base "$CI_BASE" --affected-head HEAD "$TASKS"
+          else
+            mise run --continue-on-error "$TASKS"
+          fi
+      # A missing report never fails the run: the account's artifact storage can be full.
+      - name: Report
+        if: failure() && inputs.report != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ job.check_run_id }}
+          path: ${{ inputs.report }}
+          include-hidden-files: true
+          retention-days: 2
