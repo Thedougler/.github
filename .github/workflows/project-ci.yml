@@ -58,6 +58,13 @@ jobs:
           persist-credentials: false
           # A pull request needs its merge commit's parents; a push, the history back to the last green run.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      # A template update that could not merge cleanly arrives with its markers in the files (repo-template's README.md).
+      - name: Conflict markers
+        run: |
+          if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)'; then
+            echo "::error::Resolve the conflict markers listed above."
+            exit 1
+          fi
       # The homelab's runner image carries mise; GitHub's does not.
       - id: mise
         run: echo "have=$(command -v mise >/dev/null && echo true || echo false)" >>"$GITHUB_OUTPUT"
