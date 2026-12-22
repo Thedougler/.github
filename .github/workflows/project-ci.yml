@@ -27,10 +27,6 @@ on:
         description: The runner's labels, as JSON.
         type: string
         default: '["self-hosted","linux","x64"]'
-      timeout-minutes:
-        description: The job's limit.
-        type: number
-        default: 20
       report:
         description: Paths to upload when the job fails, one per line (kept 2 days).
         type: string
@@ -45,7 +41,6 @@ jobs:
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.repository.private
       || github.event.pull_request.head.repo.full_name == github.repository)
       && inputs.runs-on || '["ubuntu-24.04"]') }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
     defaults:
       run:
         shell: bash # the Windows runner too
