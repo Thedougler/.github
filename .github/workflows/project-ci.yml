@@ -114,6 +114,10 @@ jobs:
           fi
           finish true "$base" "$(jq -r --arg base "${base:0:12}" '"Changed since \($base):\n",
             (.tasks[] | "- `\(.name)`: " + (.reasons[0] | if .path then "\(.path) changed" else "always runs (no sources)" end))' <<<"$plan")"
+      # What the project declares ([bootstrap.packages]) and this runner lacks. It does nothing when all are there.
+      - name: System packages
+        if: steps.plan.outputs.run == 'true' && runner.os == 'Linux'
+        run: mise bootstrap packages apply --yes
       - name: Run
         if: steps.plan.outputs.run == 'true'
         env:
