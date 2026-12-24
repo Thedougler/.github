@@ -1,5 +1,6 @@
-# The one CI job of every project, public or private. Its source is repo-template: shared.yml tests it and publishes it to
-# the public Thedougler/.github, where every project's ci.yml calls it live, so a merge here updates them all:
+# The reusable workflow that is every project's CI, public or private. Its source is repo-template: shared.yml tests it
+# and publishes it to the public Thedougler/.github, where every project's ci.yml calls it at `main`, so a merge here
+# updates them all:
 #
 #   jobs:
 #     ci:
@@ -220,7 +221,8 @@ jobs:
           CI_BASE: ${{ steps.plan.outputs.since }}
           PICKED: ${{ steps.plan.outputs.tasks }}
           TOOLS: ${{ steps.plan.outputs.tools }}
-          GITHUB_TOKEN: ${{ github.token }} # mise's tool downloads: the shared address has 60 requests an hour without one
+          # For mise's tool downloads: without a token, the runners' shared IP address has 60 requests an hour.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           # mise installs every tool of the project before the first task, unless this names the ones to keep.
           # Context7: /jdx/mise, "enable_tools setting"
