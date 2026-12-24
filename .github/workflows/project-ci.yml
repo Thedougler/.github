@@ -10,7 +10,7 @@
 # It runs the project's mise tasks named `ci:*`, and only the ones the change touches: a file in their `sources` (mise run
 # --affected, https://mise.jdx.dev/cli/run.html), or their own definition, tools or dependencies in the mise config. It
 # installs only the tools those tasks name. A task without `sources` always runs. The change is measured from:
-#   pull request   its base: the merge commit's first parent.
+#   pull request   the merge commit its last successful run checked, or the current base when none is available.
 #   push           the branch's last green push run, so what a failed or cancelled run left unchecked is checked now.
 #                  A merge whose exact tree its pull request's green run already checked runs nothing.
 #   anything else  nothing: every task runs.
@@ -21,7 +21,16 @@ name: project-ci
 
 on:
   workflow_call:
+    # Context7: /websites/github_en_actions, "workflow_call outputs"
+    outputs:
+      selected:
+        description: JSON list of affected plan-only tasks, for the caller's job conditions.
+        value: ${{ jobs.checks.outputs.selected }}
     inputs:
+      plan-only:
+        description: Additional task pattern to select for other runners, without running those tasks here.
+        type: string
+        default: ""
       tasks:
         description: The mise task to run, a name or a glob. A second call with another name runs beside the first.
         type: string
@@ -39,6 +48,8 @@ permissions: {}
 
 jobs:
   checks:
+    outputs:
+      selected: ${{ steps.plan.outputs.selected }}
     # A fork's pull request to a public repository runs on GitHub's own runner, never on the homelab's.
     runs-on: >-
       ${{ fromJSON((github.event_name != 'pull_request' || github.event.repository.private
@@ -81,31 +92,78 @@ jobs:
         id: plan
         env:
           WORKFLOW_REF: ${{ github.workflow_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PLAN_ONLY: ${{ inputs.plan-only }}
         run: |
           set -euo pipefail
           file=${WORKFLOW_REF%%@*} file=${file##*/}
           runs() { gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$file/runs" -f status=success -f per_page=1 "$@"; }
+          # A successful run's head_sha identifies the branch tip, not the merge that actually ran. A merged
+          # pull request can also disappear from the run's pull_requests array. Identify both in one step name.
+          checked() {
+            local number=$1 id sha
+            shift
+            [[ $number =~ ^[0-9]+$ ]] || return 1
+            id=$(runs -f event=pull_request "$@" --jq '.workflow_runs[0].id // empty') || return 1
+            [[ $id =~ ^[0-9]+$ ]] || return 1
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq \
+              "first(.jobs[] | select(.conclusion == \"success\") | .steps[]? | select(.conclusion == \"success\")
+                | .name | capture(\"^Checked (?<sha>[0-9a-f]{40}) PR $number$\").sha)") || return 1
+            [[ $sha =~ ^[0-9a-f]{40}$ ]] || return 1
+            if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
+              git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q --no-tags --depth=2 origin "$sha" || return 1
+            fi
+            echo "$sha"
+          }
+          # The text that starts no run by itself: the same list as `paths-ignore` in a project's ci.yml.
+          text=('*.md' '**/README.md' '**/AGENTS.md' '**/CLAUDE.md' 'docs/**' '.agents/**' '.claude/**' '.omp/**'
+            '.impeccable/**' '.vscode/**' LICENSE)
+          named() { # the tasks a pattern names, as JSON
+            mise tasks ls --json | jq -r '.[].name' | while read -r name; do
+              # shellcheck disable=SC2053 # a glob
+              [[ $name != $1 ]] || echo "$name"
+            done | jq -Rcn '[inputs]'
+          }
+          selected='[]' candidates='[]' here=$TASKS
+          extra=()
+          if [ -n "${PLAN_ONLY:-}" ]; then
+            extra=(::: "$PLAN_ONLY")
+            candidates=$(named "$PLAN_ONLY")
+            here=$(named "$TASKS" | jq -r --argjson extra "$candidates" '. - $extra | sort | join(" ::: ")')
+          fi
           # run|skip, base, what the summary says, the tasks, the tools they need (empty: every tool), and the commit whose
           # changed files are all a check has to read (empty: every file)
           finish() {
             printf 'run=%s\nbase=%s\ntasks=%s\ntools=%s\nsince=%s\n' "$1" "$2" "${4:-}" "${5:-}" "${6:-}" >>"$GITHUB_OUTPUT"
+            echo "selected=$selected" >>"$GITHUB_OUTPUT"
             printf '%s\n' "$3" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          everything() { finish true "" "Every \`$TASKS\` task runs: $1." "$TASKS"; }
+          everything() {
+            selected=$candidates
+            [ -n "$here" ] || finish false "" "Every \`$PLAN_ONLY\` task runs, on its own runner: $1."
+            finish true "" "Every \`$TASKS\` task runs: $1." "$here"
+          }
 
           case $GITHUB_EVENT_NAME in
-            pull_request) base=$(git rev-parse HEAD^1) ;;
+            pull_request)
+              base=$(git rev-parse HEAD^1)
+              if tested=$(checked "${PR_NUMBER:-}" -f branch="${GITHUB_HEAD_REF:-}") &&
+                [ "$(git rev-parse "$tested^1")" = "$base" ]; then
+                base=$tested
+              fi
+              ;;
             push)
               base=$(runs -f event=push -f branch="$GITHUB_REF_NAME" --jq '.workflow_runs[0].head_sha // empty') || base=
               [ -n "$base" ] || everything "no green push run to compare with"
               git merge-base --is-ancestor "$base" HEAD 2>/dev/null || everything "the last green run's commit is not in this history"
-              if [ "$base" = "$(git rev-parse HEAD^1)" ] && [[ $(git log -1 --format=%s) =~ \(#([0-9]+)\)$ ]]; then
+              if [[ $(git log -1 --format=%s) =~ \(#([0-9]+)\)$ ]]; then
                 pr=${BASH_REMATCH[1]}
-                if git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q origin "refs/pull/$pr/head" &&
-                  [ "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git rev-parse 'HEAD^{tree}')" ]; then
-                  green=$(runs -f event=pull_request -f head_sha="$(git rev-parse FETCH_HEAD)" --jq .total_count) || green=0
-                  [ "$green" -eq 0 ] || finish false "$base" "Nothing to run: the green run of pull request #$pr checked this exact tree."
+                # A failed push leaves code to check. Text-only merges between runs leave none.
+                if git diff --quiet "$base" HEAD^1 -- . "${text[@]/#/:(exclude,glob)}" &&
+                  git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch -q origin "refs/pull/$pr/head" &&
+                  tested=$(checked "$pr" -f head_sha="$(git rev-parse FETCH_HEAD)"); then
+                  git diff --quiet "$tested" HEAD && finish false "$base" "Nothing to run: the green run of pull request #$pr checked this exact tree."
                 fi
               fi
               ;;
@@ -149,19 +207,26 @@ jobs:
           fi
           [ "$(jq .rest <<<"$head")" = "$(jq .rest <<<"$before")" ] || everything "a setting that every task reads changed"
 
-          plan=$(mise run --affected --affected-committed --affected-base "$base" --affected-head HEAD --affected-json "$TASKS")
+          # mise compares from the merge base, and a tested merge is often not an ancestor. So it gets this tree as a
+          # commit on top of the base.
+          # Context7: /jdx/mise, "affected base head merge base"
+          tree=$(git -c user.name=ci -c user.email=ci@localhost commit-tree 'HEAD^{tree}' -p "$base" -m affected)
+          plan=$(mise run --affected --affected-committed --affected-base "$base" --affected-head "$tree" --affected-json "$TASKS" "${extra[@]}")
           # A change to the config can select a task that mise didn't: every task of that name is a candidate.
           names=$(jq -r '.tasks[] | select(.hide | not) | .name' <<<"$head" | while read -r name; do
             # shellcheck disable=SC2053 # a glob
             [[ $name != $TASKS ]] || echo "$name"
-          done | jq -Rn --argjson plan "$plan" '[inputs, $plan.tasks[].name] | unique')
+          done | jq -Rn --argjson plan "$plan" --argjson extra "$candidates" '([inputs, $plan.tasks[].name] + $extra) | unique')
           setup=$(git diff --quiet "$base" HEAD -- mise.setup.toml .config/mise/config.setup.toml && echo false || echo true)
           # Each task with why it runs. A source that starts with a wildcard stops at the folders of the standard layout that
           # hold no code (repo-template's README.md, "The standard layout"), as a shell's stops at dotfiles.
           picked=$(jq -n --argjson plan "$plan" --argjson names "$names" --argjson head "$head" --argjson before "$before" \
-            --argjson setup "$setup" '
+            --argjson setup "$setup" --argjson text "$(jq -cn '$ARGS.positional' --args "${text[@]}")" '
             def first: split("/")[0];
-            def apart: test("^(docs|\\.agents|\\.claude|\\.omp|\\.github|\\.devcontainer)/|\\.md$");
+            # A path pattern as a regular expression: "**/" is any folder or none, "*" stays in one.
+            def path: "^" + (gsub("(?<c>[.+^$()|\\[\\]])"; "\\\(.c)") | gsub("[*][*]/"; "<dirs>") | gsub("[*][*]"; "<all>")
+              | gsub("[*]"; "[^/]*") | gsub("<dirs>"; "(.*/)?") | gsub("<all>"; ".*")) + "$";
+            def apart: . as $p | any($text[], ".github/**", ".devcontainer/**"; path as $re | $p | test($re));
             def reaches($path): any(.[] | select(startswith("!") | not);
               if startswith("*") then ($path | endswith(".md")) and endswith(".md") else first == ($path | first) end);
             def shared: .config_sources | all(startswith(".config/mise/"));
@@ -200,6 +265,10 @@ jobs:
                  full: ($config != null and ($task | shared | not)),
                  why: (if ($task.sources | length) == 0 then "always runs (no sources)"
                    elif $own != [] then "\($own[0]) changed" else $config end)}]')
+          if [ -n "${PLAN_ONLY:-}" ]; then
+            selected=$(jq -c --argjson extra "$candidates" '($extra | INDEX(.)) as $jobs | [.[] | select(.why).name | select(in($jobs))]' <<<"$picked")
+            picked=$(jq --argjson extra "$candidates" '($extra | INDEX(.)) as $jobs | map(select(.name | in($jobs) | not))' <<<"$picked")
+          fi
           tasks=$(jq -r '[.[] | select(.why).name] | sort | join(" ::: ")' <<<"$picked")
           # Only what the picked tasks run is installed, when each of them says which of the project's tools it needs.
           tools=$(jq -r '[.[] | select(.why).chain[] | select(.works)]
@@ -230,6 +299,9 @@ jobs:
           set -f # the names can hold a glob
           # shellcheck disable=SC2086 # one word for each task and separator
           mise run --continue-on-error $PICKED
+      - name: Checked ${{ github.sha }} PR ${{ github.event.pull_request.number }}
+        if: github.event_name == 'pull_request'
+        run: git rev-parse HEAD
       # A missing report never fails the run: the account's artifact storage can be full.
       - name: Report
         if: failure() && inputs.report != ''
