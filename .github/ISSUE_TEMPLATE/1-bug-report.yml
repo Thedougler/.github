@@ -1,12 +1,20 @@
+# An issue is the prompt of the agent that does the work, so each field is something it can't find in the code.
+# `gh issue create` can't fill in a form: agents write the same sections themselves (docs/agents/software-factory.md).
+# https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms
 name: Bug report
 description: Something is broken or behaves wrongly.
 labels: [needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: >-
+        An agent may fix this from the text alone. Report one bug, say what you observed rather than what you suspect,
+        and leave out passwords, tokens and personal data.
   - type: textarea
     id: what-happened
     attributes:
       label: What happened
-      description: What you saw, with the exact error or output.
+      description: What you saw, with the exact error text.
     validations:
       required: true
   - type: textarea
@@ -19,11 +27,32 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: The smallest steps that show it, with versions, hosts or commits involved.
+      description: >-
+        The fewest steps or the one command that shows the bug, with the version or commit and the host. The fix is proven
+        with them. If you can't reproduce it, say when it happened and how often.
       placeholder: |
-        1.
-        2.
-        3.
+        On v1.4.2:
+        1. Run `app export --format csv empty.db`
+        2. It exits 1 with `TypeError: rows is undefined`
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: >-
+        What is true once this is fixed. Each criterion is one behavior that a command, a request or a screen can show to
+        pass or fail. Include the nearby cases that must keep working.
+      placeholder: |
+        - [ ] When the database is empty, `app export --format csv` exits 0 and writes only the header row.
+        - [ ] A database with rows exports the same file as before.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Constraints and out of scope
+      description: What must not change, and related work that belongs in another issue.
   - type: textarea
     id: logs
     attributes:

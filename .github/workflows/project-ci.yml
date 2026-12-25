@@ -117,7 +117,7 @@ jobs:
           }
           # The text that starts no run by itself: the same list as `paths-ignore` in a project's ci.yml.
           text=('*.md' '**/README.md' '**/AGENTS.md' '**/CLAUDE.md' 'docs/**' '.agents/**' '.claude/**' '.omp/**'
-            .mcp.json '.impeccable/**' '.vscode/**' LICENSE)
+            .mcp.json '.github/ISSUE_TEMPLATE/**' .github/pull_request_template.md '.impeccable/**' '.vscode/**' LICENSE)
           named() { # the tasks a pattern names, as JSON
             mise tasks ls --json | jq -r '.[].name' | while read -r name; do
               # shellcheck disable=SC2053 # a glob

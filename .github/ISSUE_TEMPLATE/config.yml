@@ -1,1 +1,3 @@
+# https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository
+# People with write access can still open a blank issue.
 blank_issues_enabled: false

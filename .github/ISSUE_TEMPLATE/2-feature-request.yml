@@ -1,28 +1,52 @@
+# An issue is the prompt of the agent that does the work, so each field is something it can't find in the code.
+# `gh issue create` can't fill in a form: agents write the same sections themselves (docs/agents/software-factory.md).
+# https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms
 name: Feature request
 description: Something new, or a change to how something works.
 labels: [needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: >-
+        An agent may build this from the text alone. Ask for one change that fits one pull request, and leave out
+        passwords, tokens and personal data.
   - type: textarea
     id: problem
     attributes:
       label: Problem
-      description: What you need and why; what is hard or impossible today.
+      description: Who needs what, and what is hard or impossible for them today.
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
       label: Desired outcome
-      description: What is true once this is done.
+      description: What they can do once this is done. Describe the behavior, and leave the implementation open.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
-      label: Acceptance
-      description: How to check it is done; the check or behaviour that proves it.
+      label: Acceptance criteria
+      description: >-
+        Each criterion is one behavior that a command, a request or a screen can show to pass or fail, with a number in
+        place of words such as "fast". Cover the errors and edge cases that matter.
+      placeholder: |
+        - [ ] When a person selects **Export**, the browser downloads a CSV file with one row for each visible order.
+        - [ ] If no order is visible, then **Export** is disabled.
+        - [ ] 10,000 orders export in under 2 seconds.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Constraints and out of scope
+      description: >-
+        What must not change, decisions already made and their reasons, and related work that belongs in another issue.
   - type: textarea
     id: context
     attributes:
       label: Context
-      description: Links, related issues, constraints or ideas for the approach.
+      description: >-
+        What the code doesn't say: links, related issues, an example to follow, or the names of the files, functions or
+        settings involved.
