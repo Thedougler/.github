@@ -9,7 +9,7 @@
 #
 # It runs the project's mise tasks named `ci:*`, and only the ones the change touches: a file in their `sources` (mise run
 # --affected, https://mise.jdx.dev/cli/run.html), or their own definition, tools or dependencies in the mise config. It
-# installs only the tools those tasks name. A task without `sources` always runs. The change is measured from:
+# installs only the tools and system packages those tasks name. A task without `sources` always runs. The change is measured from:
 #   pull request   the merge commit its last successful run checked, or the current base when none is available.
 #   push           the branch's last green push run, so what a failed or cancelled run left unchecked is checked now.
 #                  A merge whose exact tree its pull request's green run already checked runs nothing.
@@ -131,10 +131,12 @@ jobs:
             candidates=$(named "$PLAN_ONLY")
             here=$(named "$TASKS" | jq -r --argjson extra "$candidates" '. - $extra | sort | join(" ::: ")')
           fi
-          # run|skip, base, what the summary says, the tasks, the tools they need (empty: every tool), and the commit whose
-          # changed files are all a check has to read (empty: every file)
+          # run|skip, base, what the summary says, the tasks, the tools they need (empty: every tool), the commit whose
+          # changed files are all a check has to read (empty: every file), and the system packages the tasks need (none, or
+          # empty: every package)
           finish() {
-            printf 'run=%s\nbase=%s\ntasks=%s\ntools=%s\nsince=%s\n' "$1" "$2" "${4:-}" "${5:-}" "${6:-}" >>"$GITHUB_OUTPUT"
+            printf 'run=%s\nbase=%s\ntasks=%s\ntools=%s\nsince=%s\npackages=%s\n' \
+              "$1" "$2" "${4:-}" "${5:-}" "${6:-}" "${7:-}" >>"$GITHUB_OUTPUT"
             echo "selected=$selected" >>"$GITHUB_OUTPUT"
             printf '%s\n' "$3" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -171,9 +173,9 @@ jobs:
           esac
           git diff --quiet "$base" HEAD -- ".github/workflows/$file" || everything "$file changed"
 
-          # What mise's config says in a folder, as JSON: each task with its `enable_tools` (which `mise tasks ls` leaves
-          # out), the version of each tool, [vars], and `rest`, the tables that every task depends on.
-          # Context7: /jdx/mise, "tasks ls json", "config get", "task enable_tools"
+          # What mise's config says in a folder, as JSON: each task with its `enable_tools` and `vars.system_packages` (which
+          # `mise tasks ls` leaves out), the version of each tool, [vars], and `rest`, the tables that every task depends on.
+          # Context7: /jdx/mise, "tasks ls json", "config get", "task enable_tools", "task vars"
           repo=$PWD
           config() (
             cd "$1"
@@ -183,19 +185,22 @@ jobs:
             files=$(git -C "$repo" ls-tree -r --name-only "$2" -- mise.toml .config/mise | sed -n '/\.toml$/p')
             tasks=$(mise tasks ls --hidden --json | jq --arg root "$root" '[.[] | select(.source | startswith($root))
               | del(.history, .usage) | .config_sources = [.config_sources[]? | ltrimstr($root + "/")]]' | sed "s|$root|.|g")
-            enable=$(while read -r name source; do
+            needs=$(while read -r name source; do
               value=$(table "$source" "tasks.$name.enable_tools")
-              [ -z "$value" ] || jq -cn --arg n "$name" --argjson v "$value" '{($n): $v}'
-            done < <(jq -r '.[] | .name as $n | .config_sources[] | "\($n) \(.)"' <<<"$tasks") | jq -s add)
+              [ -z "$value" ] || jq -cn --arg n "$name" --argjson v "$value" '{($n): {enable: $v}}'
+              # Set and empty is a task that needs none, so the exit code tells whether it is set.
+              ! value=$(mise config get -f "$source" "tasks.$name.vars.system_packages" 2>/dev/null) ||
+                jq -cn --arg n "$name" --arg v "$value" '{($n): {packages: ($v | [splits(" +") | select(. != "")])}}'
+            done < <(jq -r '.[] | .name as $n | .config_sources[] | "\($n) \(.)"' <<<"$tasks") | jq -s 'reduce .[] as $need ({}; . * $need)')
             vars='' rest=''
             for config in $files; do
               vars+=$(table "$config" vars)
               for name in bootstrap env settings min_version alias tool_alias hooks task_config; do rest+="$name:$(table "$config" "$name")"; done
             done
-            jq -n --argjson tasks "$tasks" --argjson enable "${enable:-null}" --arg vars "$vars" --arg rest "$rest" \
+            jq -n --argjson tasks "$tasks" --argjson needs "$needs" --arg vars "$vars" --arg rest "$rest" \
               --argjson tools "$(mise ls --current --json | jq --arg root "$root" 'map_values([.[]
                 | select((.source.path // "") | startswith($root)) | .requested_version]) | with_entries(select(.value != []))')" \
-              '{tasks: ($tasks | map({key: .name, value: (. + {enable: $enable[.name]})}) | from_entries),
+              '{tasks: ($tasks | map({key: .name, value: (. + {enable: $needs[.name].enable, packages: $needs[.name].packages})}) | from_entries),
                 tools: $tools, vars: $vars, rest: $rest}'
           )
           head=$(config . HEAD)
@@ -243,7 +248,7 @@ jobs:
             # A pattern can match the task that names it, so this collects until nothing new comes.
             def collect: (. + map(named($head.tasks)) | unique_by(.name)) as $all
               | if ($all | length) == length then . else $all | collect end;
-            def chain: [.] | collect | map({name, enable, tools: (.tools // {} | keys),
+            def chain: [.] | collect | map({name, enable, packages, tools: (.tools // {} | keys),
               changed: (. != $before.tasks[.name]), vars: (tostring | contains("vars.")),
               works: (((.run // []) | length > 0 and . != ["true"]) or .file != null)});
             ($head.tools | keys + ($before.tools | keys) | unique
@@ -274,16 +279,29 @@ jobs:
           tools=$(jq -r '[.[] | select(.why).chain[] | select(.works)]
             | if any(.[]; .enable == null) then "" else [.[] | .enable[], .tools[]] | unique
               | if . == [] then "none" else join(",") end end' <<<"$picked")
+          # The same for the system packages. mise forgets the version of a package that the command line names, so all are
+          # installed when one has a version of its own, or isn't in [bootstrap.packages].
+          # Context7: /jdx/mise, "bootstrap packages apply", "bootstrap packages status json"
+          plain=$(mise bootstrap packages status --json | jq -c '[to_entries[] | .key as $manager | .value.packages[]?
+            | select(.requested_version == "latest" and .desired_state == "present") | "\($manager):\(.package)"]')
+          packages=$(jq -r --argjson plain "$plain" '[.[] | select(.why).chain[] | select(.works) | .packages]
+            | if any(.[]; . == null) then "" else add // [] | unique
+              | if . == [] then "none" elif . - $plain == [] then join(" ") else "" end end' <<<"$picked")
           since=$(jq -r --arg base "$base" 'if any(.[]; .why and .full) then "" else $base end' <<<"$picked")
           left=$(jq -r '.[] | select(.why == null and .skipped) | "- `\(.name)` doesn\u0027t run: only files outside the code changed, such as \(.skipped)"' <<<"$picked")
           [ -n "$tasks" ] || finish false "$base" "Nothing to run: no \`$TASKS\` task reads what changed since ${base:0:12}.${left:+$'\n\n'$left}"
           finish true "$base" "Changed since ${base:0:12}:
 
-          $(jq -r '.[] | select(.why) | "- `\(.name)`: \(.why)"' <<<"$picked")${left:+$'\n'$left}" "$tasks" "$tools" "$since"
-      # What the project declares ([bootstrap.packages]) and this runner lacks. It does nothing when all are there.
+          $(jq -r '.[] | select(.why) | "- `\(.name)`: \(.why)"' <<<"$picked")${left:+$'\n'$left}" "$tasks" "$tools" "$since" "$packages"
+      # What the picked tasks need of the project's [bootstrap.packages] and this runner lacks. It does nothing when all are
+      # there.
       - name: System packages
-        if: steps.plan.outputs.run == 'true' && runner.os == 'Linux'
-        run: mise bootstrap packages apply --yes
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.packages != 'none' && runner.os == 'Linux'
+        env:
+          PACKAGES: ${{ steps.plan.outputs.packages }}
+        run: |
+          # shellcheck disable=SC2086 # one word for each package, or none for all of them
+          mise bootstrap packages apply --yes $PACKAGES
       - name: Run
         if: steps.plan.outputs.run == 'true'
         env:
