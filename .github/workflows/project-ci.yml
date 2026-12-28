@@ -1,6 +1,6 @@
-# The reusable workflow that is every project's CI, public or private. Its source is repo-template: shared.yml tests it
-# and publishes it to the public Thedougler/.github, where every project's ci.yml calls it at `main`, so a merge here
-# updates them all:
+# The reusable workflow that is the CI of every project on GitHub, public or private. Its source is repo-template, where
+# `mise run publish:github` publishes a merged change to the public Thedougler/.github. Each project's ci.yml calls it
+# there at `main`, so that updates them all:
 #
 #   jobs:
 #     ci:
@@ -85,7 +85,7 @@ jobs:
       - if: steps.mise.outputs.have == 'false'
         uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
         with:
-          version: 2026.12.20
+          version: 2026.12.21
           install: false
           cache: false
       - name: Plan
