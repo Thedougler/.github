@@ -1,5 +1,5 @@
 # An issue is the prompt of the agent that does the work, so each field is something it can't find in the code.
-# `gh issue create` can't fill in a form: agents write the same sections themselves (docs/agents/software-factory.md).
+# `fgj issue create` and `gh issue create` can't fill in a form: agents write the same sections themselves (docs/agents/software-factory.md).
 # https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms
 name: Bug report
 description: Something is broken or behaves wrongly.
