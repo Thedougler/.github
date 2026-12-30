@@ -1,0 +1,13 @@
+{
+  "client_id": "https://cdn.jsdelivr.net/gh/Thedougler/.github@main/oauth/omp-client-metadata.json",
+  "client_name": "omp (Nick Davenock)",
+  "redirect_uris": [
+    "http://localhost:3000/callback",
+    "http://127.0.0.1:3000/callback",
+    "http://localhost/callback",
+    "http://127.0.0.1/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
