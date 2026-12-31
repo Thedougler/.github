@@ -28,8 +28,9 @@ body:
     attributes:
       label: Steps to reproduce
       description: >-
-        The fewest steps or the one command that shows the bug, with the version or commit and the host. The fix is proven
-        with them. If you can't reproduce it, say when it happened and how often.
+        The fewest steps or the one command that shows the bug where a user meets it, with the version or commit and the
+        host. The fix is proven with the same steps. Name the last version that worked, if you know one. If you can't
+        reproduce the bug, say when it happened and how often.
       placeholder: |
         On v1.4.2:
         1. Run `app export --format csv empty.db`
@@ -53,6 +54,13 @@ body:
     attributes:
       label: Constraints and out of scope
       description: What must not change, and related work that belongs in another issue.
+  - type: textarea
+    id: blast-radius
+    attributes:
+      label: Blast radius
+      description: >-
+        What else depends on this, as far as you know: other projects, saved data, an API, a schedule. Leave it empty if
+        you don't know.
   - type: textarea
     id: logs
     attributes:

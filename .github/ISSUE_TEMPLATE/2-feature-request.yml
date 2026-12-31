@@ -29,8 +29,9 @@ body:
     attributes:
       label: Acceptance criteria
       description: >-
-        Each criterion is one behavior that a command, a request or a screen can show to pass or fail, with a number in
-        place of words such as "fast". Cover the errors and edge cases that matter.
+        Each criterion is one behavior that someone can check in the running app, with a command, a request or a screen
+        that shows it to pass or fail. Use a number in place of words such as "fast". Cover the errors and edge cases that
+        matter.
       placeholder: |
         - [ ] When a person selects **Export**, the browser downloads a CSV file with one row for each visible order.
         - [ ] If no order is visible, then **Export** is disabled.
@@ -42,7 +43,15 @@ body:
     attributes:
       label: Constraints and out of scope
       description: >-
-        What must not change, decisions already made and their reasons, and related work that belongs in another issue.
+        What must not change, decisions already made and alternatives already rejected, each with its reason, and related
+        work that belongs in another issue.
+  - type: textarea
+    id: blast-radius
+    attributes:
+      label: Blast radius
+      description: >-
+        What else depends on this, as far as you know: other projects, saved data, an API, a schedule. Leave it empty if
+        you don't know.
   - type: textarea
     id: context
     attributes:
